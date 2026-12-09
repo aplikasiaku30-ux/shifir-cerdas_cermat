@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no">
     <title>Cerdas Cermat 3D Kartun - Madrasah Miftahul Ulum</title>
     <!-- Tailwind CSS untuk antarmuka pengguna modern -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -75,6 +75,60 @@
             border: 1.5px solid rgba(250, 204, 21, 0.65);
             box-shadow: 0 0 35px rgba(14, 165, 233, 0.35), inset 0 0 20px rgba(250, 204, 21, 0.12);
         }
+
+        /* Mobile viewport, safe-area, and touch refinements */
+        html { width:100%; min-height:100%; background:#061326; }
+        body { width:100%; min-width:0; min-height:100svh; min-height:100dvh; overscroll-behavior:none; }
+        button, input { touch-action:manipulation; }
+        button { -webkit-user-select:none; user-select:none; }
+        #canvas-container, #canvas-container canvas { width:100% !important; height:100% !important; display:block; touch-action:pan-y; }
+        #screen-login, #screen-avatar, #screen-lobby, #screen-result {
+            padding-top:max(10px, env(safe-area-inset-top));
+            padding-right:max(10px, env(safe-area-inset-right));
+            padding-bottom:max(10px, env(safe-area-inset-bottom));
+            padding-left:max(10px, env(safe-area-inset-left));
+            overflow-y:auto; overscroll-behavior:contain;
+        }
+        #screen-arena {
+            padding-top:max(7px, env(safe-area-inset-top));
+            padding-right:max(7px, env(safe-area-inset-right));
+            padding-bottom:max(8px, env(safe-area-inset-bottom));
+            padding-left:max(7px, env(safe-area-inset-left));
+            overflow:hidden; min-height:0;
+        }
+        #options-grid { max-width:min(22vw, 90px); }
+        #options-grid button { min-width:42px; min-height:42px; }
+        #buzzer-container { right:max(12px, env(safe-area-inset-right)); bottom:max(12px, env(safe-area-inset-bottom)); }
+        #toast-box { top:max(12px, env(safe-area-inset-top)); width:calc(100% - 24px); max-width:420px; }
+        #toast-content { justify-content:center; text-align:center; }
+        @media (max-width:600px) {
+            #screen-login { padding:12px; }
+            #screen-login .ml-frame { padding:13px; }
+            #screen-login h1 { font-size:clamp(1.65rem, 7vw, 2.45rem); line-height:1.05; }
+            #screen-avatar { justify-content:space-between; gap:10px; }
+            #screen-avatar > div:last-child { max-height:72dvh; overflow-y:auto; }
+            #screen-lobby > div, #screen-result > div { max-height:calc(100dvh - 20px); overflow-y:auto; padding:16px; }
+            #screen-arena > .max-w-5xl { width:100%; }
+            #scoreboard-bar { gap:3px; }
+            #scoreboard-bar > div { padding:5px 2px; min-width:0; }
+            #scoreboard-bar > div > div:first-child { font-size:clamp(8px, 2.3vw, 10px); }
+            #scoreboard-bar > div > div:last-child { font-size:clamp(11px, 3vw, 14px); }
+            #screen-arena .max-w-md { max-width:calc(100% - 68px); }
+            #options-grid { right:max(8px, env(safe-area-inset-right)); gap:7px; }
+            #options-grid button { width:42px; height:42px; border-radius:13px; }
+            .buzzer-btn { width:52px; height:52px; font-size:21px; }
+        }
+        @media (max-height:700px) {
+            #screen-login { gap:8px; }
+            #screen-login .my-auto { margin-top:8px; margin-bottom:8px; }
+            #screen-avatar { gap:8px; }
+            #screen-avatar > div:last-child { max-height:66dvh; overflow-y:auto; }
+            #screen-lobby > div, #screen-result > div { max-height:94dvh; overflow-y:auto; }
+        }
+        @media (prefers-reduced-motion:reduce) {
+            *, *::before, *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; scroll-behavior:auto !important; }
+        }
+
     </style>
 </head>
 <body class="text-white">
@@ -438,6 +492,7 @@
             timerInterval: null,
             botTimer: null,
             activeResponder: null,
+            answerResolved: false,
             cameraMode: 0,
             voEnabled: true,
             raiseHandUntil: 0,
@@ -1081,7 +1136,7 @@
 
             renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
             renderer.setSize(window.innerWidth, window.innerHeight);
-            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, window.innerWidth < 600 ? 1.35 : 1.75));
             renderer.shadowMap.enabled = true;
             renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -1209,12 +1264,23 @@
             createMCPodium();
             createFiveContestants();
 
-            window.addEventListener('resize', () => {
+            let resizeRaf = 0;
+            const resizeStudio = () => {
                 if (!camera || !renderer) return;
-                camera.aspect = window.innerWidth / window.innerHeight;
+                const w = Math.max(1, document.documentElement.clientWidth || window.innerWidth);
+                const h = Math.max(1, window.visualViewport ? window.visualViewport.height : window.innerHeight);
+                camera.aspect = w / h;
                 camera.updateProjectionMatrix();
-                renderer.setSize(window.innerWidth, window.innerHeight);
-            });
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, w < 600 ? 1.35 : 1.75));
+                renderer.setSize(w, h, false);
+            };
+            const queueStudioResize = () => {
+                cancelAnimationFrame(resizeRaf);
+                resizeRaf = requestAnimationFrame(resizeStudio);
+            };
+            window.addEventListener('resize', queueStudioResize, { passive:true });
+            window.addEventListener('orientationchange', () => setTimeout(queueStudioResize, 180), { passive:true });
+            if (window.visualViewport) window.visualViewport.addEventListener('resize', queueStudioResize, { passive:true });
         }
 
         function createMCPodium() {
@@ -1955,6 +2021,7 @@
 
             const qObj = QUESTION_BANK[gameState.currentQ];
             gameState.activeResponder = null;
+            gameState.answerResolved = false;
             gameState.timeLeft = 30;
 
             document.getElementById('question-counter').textContent = `Soal ${gameState.currentQ + 1} / ${QUESTION_BANK.length}`;
@@ -2037,7 +2104,7 @@
         }
 
         function pressBuzzer() {
-            if (gameState.activeResponder !== null) return;
+            if (gameState.activeResponder !== null || gameState.answerResolved) return;
             unlockAudioContextAndSpeech();
             clearInterval(gameState.timerInterval);
             clearTimeout(gameState.botTimer);
@@ -2078,7 +2145,7 @@
         }
 
         function simulateBotAnswer() {
-            if (gameState.activeResponder !== null) return;
+            if (gameState.activeResponder !== null || gameState.answerResolved) return;
             clearInterval(gameState.timerInterval);
             stopMCSpeech();
             playSound('buzzer');
@@ -2108,6 +2175,10 @@
         }
 
         function evaluateAnswer(contestantIdx, chosenIdx) {
+            if (gameState.answerResolved || !QUESTION_BANK[gameState.currentQ]) return;
+            gameState.answerResolved = true;
+            clearInterval(gameState.timerInterval);
+            clearTimeout(gameState.botTimer);
             const qObj = QUESTION_BANK[gameState.currentQ];
             const isCorrect = chosenIdx === qObj.answer;
             const contestant = gameState.contestants[contestantIdx];
@@ -2187,6 +2258,7 @@
             playSound('click');
             gameState.contestants.forEach((c) => { c.score = 0; });
             gameState.currentQ = 0;
+            gameState.answerResolved = false;
             document.getElementById('screen-result').classList.add('hidden');
             document.getElementById('screen-arena').classList.remove('hidden');
             updateScoreboardUI();
